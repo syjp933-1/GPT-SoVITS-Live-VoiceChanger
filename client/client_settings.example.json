@@ -1,0 +1,6 @@
+{
+  "server_url": "http://127.0.0.1:8765",
+  "pause_sec": 1.0,
+  "speed_factor": 1.0,
+  "vintage_mix": 0.15
+}
