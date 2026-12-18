@@ -45,14 +45,21 @@ def test_random_tokens_and_client_privacy():
 
 
 def test_gateway_endpoints_and_auth():
-    cfg = GatewayConfig(asr_backend="mock", tts_backend="mock", auth_token="mock-test-only-token")
+    cfg = GatewayConfig(
+        asr_backend="mock",
+        tts_backend="mock",
+        auth_token="mock-test-only-token",
+        voice_name="DemoVoice<Test>",
+    )
     app = create_gateway_app(cfg)
     client = TestClient(app)
 
-    # Web console loads
+    # Web console loads with escaped custom voice name
     r_home = client.get("/")
     assert r_home.status_code == 200
-    assert "蒋介石实时语音合成工作台" in r_home.text
+    assert "实时 AI 变声工作台" in r_home.text
+    assert "DemoVoice&lt;Test&gt;" in r_home.text
+    assert "DemoVoice<Test>" not in r_home.text
 
     # Auth required when token configured
     assert client.get("/health").status_code == 401
@@ -62,6 +69,7 @@ def test_gateway_endpoints_and_auth():
     r_ok = client.get("/health", headers={"X-Auth-Token": "mock-test-only-token"})
     assert r_ok.status_code == 200
     assert r_ok.json()["ok"] is True
+    assert r_ok.json()["voice_name"] == "DemoVoice<Test>"
 
     # Full WAV text-to-speech
     r_tts = client.post(

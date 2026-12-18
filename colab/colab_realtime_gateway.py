@@ -142,12 +142,13 @@ def start_cloudflared_tunnel(local_port: int = 8765) -> tuple[Optional[subproces
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Start CKS ASR + GPT-SoVITS Real-Time Gateway")
+    parser = argparse.ArgumentParser(description="Start ASR + GPT-SoVITS Real-Time Voice & Accent Gateway")
     parser.add_argument("--gptsovits-dir", required=True, help="Path to GPT-SoVITS repository")
     parser.add_argument("--gpt-weights", required=True, help="Fine-tuned GPT .ckpt path")
     parser.add_argument("--sovits-weights", required=True, help="Fine-tuned SoVITS .pth path")
-    parser.add_argument("--ref-audio", required=True, help="Reference Chiang .wav path")
+    parser.add_argument("--ref-audio", required=True, help="Reference voice .wav path")
     parser.add_argument("--prompt-text", required=True, help="Exact transcript of ref audio")
+    parser.add_argument("--voice-name", default="AI 定制声线", help="Display name shown in the Web UI")
     parser.add_argument("--version", default="v2ProPlus", help="Model version (v2ProPlus / v2Pro / v2)")
     parser.add_argument("--asr", default="sensevoice", choices=["sensevoice", "whisper", "mock"])
     parser.add_argument("--port", type=int, default=8765)
@@ -182,6 +183,7 @@ def main() -> None:
             asr_backend=args.asr,
             tts_backend="gptsovits",
             auth_token=access_token,
+            voice_name=args.voice_name,
         )
         app = create_gateway_app(cfg)
 

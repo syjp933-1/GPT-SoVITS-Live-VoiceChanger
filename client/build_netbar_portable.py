@@ -20,7 +20,7 @@ def build_portable_zip(out_dir: Path | None = None, vbcable_exe: Path | None = N
     if out_dir is None:
         out_dir = PROJ_ROOT / "dist"
     out_dir.mkdir(parents=True, exist_ok=True)
-    zip_path = out_dir / "CKS_Voice_Client_Portable.zip"
+    zip_path = out_dir / "AI_Voice_Client_Portable.zip"
 
     readme_portable = """============================================================
   ASR + GPT-SoVITS 实时语音转换器 — 轻量便携客户端

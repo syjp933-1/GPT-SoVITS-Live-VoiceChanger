@@ -1,6 +1,11 @@
 """
-prepare_cks_dataset.py — Prepare high-quality 32 kHz mono slices from Chiang Kai-shek's
-9m24s clean master recording for GPT-SoVITS v2ProPlus fine-tuning.
+prepare_cks_dataset.py — Universal clean single-speaker audio slicer & packager for
+GPT-SoVITS v2ProPlus real-time voice & accent cloning.
+
+Supports single audio/video files (.mp3, .wav, .flac, .m4a, .ogg, .aac, .opus, .mp4, etc.)
+or a directory of audio files. Automatically detects speech segments, splits overly long
+utterances at quiet internal dips, resamples to 32 kHz mono PCM, picks the Top-3 golden
+reference clips by SNR/duration, and optionally packs a ready-to-upload Colab ZIP.
 """
 
 from __future__ import annotations
@@ -8,10 +13,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shutil
+import subprocess
+import tempfile
 import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 import soundfile as sf
@@ -20,6 +29,83 @@ from scipy import signal
 
 DEFAULT_MASTER_WAV = os.environ.get("CKS_MASTER_AUDIO", "dataset_prep/raw/master_clean.wav")
 DEFAULT_MASTER_FLAC = "dataset_prep/raw/master_clean.flac"
+SUPPORTED_AUDIO_EXTS = {
+    ".wav", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".aiff", ".aif",
+    ".mp4", ".mkv", ".webm", ".mov", ".m4v",
+}
+
+
+def sanitize_slug(name: str, default: str = "voice") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (name or "").strip()).strip("_-")
+    return cleaned[:40] or default
+
+
+def load_audio_mono(in_path: Path, target_fallback_sr: int = 32000) -> Tuple[np.ndarray, int]:
+    """Load WAV/FLAC/MP3/OGG via soundfile, falling back to ffmpeg for M4A/MP4/AAC/etc."""
+    try:
+        audio, sr_in = sf.read(str(in_path), dtype="float32")
+        if audio.ndim > 1:
+            audio = np.mean(audio, axis=1).astype(np.float32)
+        return audio - float(np.mean(audio)), int(sr_in)
+    except Exception as sf_err:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError(
+                f"无法直接解码音频 {in_path.name} ({sf_err})。请安装 ffmpeg（或在 Google Colab 中直接上传 MP3/M4A/MP4 自动解码）。"
+            ) from sf_err
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+            tmp_wav = Path(tf.name)
+        try:
+            cmd = [
+                ffmpeg, "-y", "-v", "error",
+                "-i", str(in_path),
+                "-ac", "1",
+                "-ar", str(target_fallback_sr),
+                "-c:a", "pcm_s16le",
+                str(tmp_wav),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise RuntimeError(f"ffmpeg 转码失败: {proc.stderr.strip()}") from sf_err
+            audio, sr_in = sf.read(str(tmp_wav), dtype="float32")
+            if audio.ndim > 1:
+                audio = np.mean(audio, axis=1).astype(np.float32)
+            return audio - float(np.mean(audio)), int(sr_in)
+        finally:
+            try:
+                tmp_wav.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def load_audio_inputs(input_path: Path, target_sr: int = 32000) -> Tuple[np.ndarray, int]:
+    """Load either a single audio/video file or concatenate all audio files in a folder."""
+    if input_path.is_file():
+        return load_audio_mono(input_path, target_fallback_sr=target_sr)
+
+    if input_path.is_dir():
+        files = sorted(
+            p for p in input_path.iterdir()
+            if p.is_file() and p.suffix.lower() in SUPPORTED_AUDIO_EXTS
+        )
+        if not files:
+            raise FileNotFoundError(f"目录 {input_path} 中未找到支持的音频文件（MP3/WAV/FLAC/M4A/MP4 等）")
+        if len(files) == 1:
+            return load_audio_mono(files[0], target_fallback_sr=target_sr)
+
+        chunks: List[np.ndarray] = []
+        gap = np.zeros(int(round(0.8 * target_sr)), dtype=np.float32)
+        for idx, fpath in enumerate(files):
+            wav, sr = load_audio_mono(fpath, target_fallback_sr=target_sr)
+            if sr != target_sr:
+                g = int(np.gcd(sr, target_sr))
+                wav = signal.resample_poly(wav, target_sr // g, sr // g).astype(np.float32)
+            if idx > 0:
+                chunks.append(gap)
+            chunks.append(wav)
+        return np.concatenate(chunks), target_sr
+
+    raise FileNotFoundError(f"输入音频或目录不存在: {input_path}")
 
 
 @dataclass
@@ -251,6 +337,8 @@ def prepare_dataset(
     out_dir: str,
     sr_out: int = 32000,
     make_zip: bool = True,
+    speaker: str = "custom_voice",
+    transcript_path: Optional[str] = None,
 ) -> dict:
     in_path = Path(input_audio_path)
     if not in_path.exists():
@@ -267,10 +355,8 @@ def prepare_dataset(
         for old in d.glob("*.wav"):
             old.unlink()
 
-    audio, sr_in = sf.read(str(in_path), dtype="float32")
-    if audio.ndim > 1:
-        audio = np.mean(audio, axis=1).astype(np.float32)
-    audio = audio - float(np.mean(audio))
+    audio, sr_in = load_audio_inputs(in_path, target_sr=sr_out)
+    slug = sanitize_slug(speaker, default="voice")
 
     islands = detect_speech_islands(audio, sr_in)
     groups = merge_clauses_into_clips(audio, sr_in, islands)
@@ -285,7 +371,7 @@ def prepare_dataset(
         dur = len(wav_32k) / float(sr_out)
         if dur < 1.5:
             continue
-        fname = f"cks_{idx:03d}.wav"
+        fname = f"{slug}_{idx:03d}.wav"
         fpath = slices_dir / fname
         sf.write(str(fpath), wav_32k, sr_out, subtype="PCM_16")
 
@@ -327,8 +413,17 @@ def prepare_dataset(
         dst = refs_dir / f"ref_{rank:02d}_{ref_item.filename}"
         dst.write_bytes(src.read_bytes())
 
+    resolved_transcript: Optional[Path] = None
+    if transcript_path:
+        tp = Path(transcript_path)
+        if not tp.exists():
+            raise FileNotFoundError(f"Reference transcript not found: {tp}")
+        resolved_transcript = tp
+
     durs = [x.duration_sec for x in infos]
     summary = {
+        "speaker": slug,
+        "has_transcript": resolved_transcript is not None,
         "source_sr": int(sr_in),
         "source_duration_sec": round(len(audio) / float(sr_in), 2),
         "output_sr": sr_out,
@@ -344,17 +439,17 @@ def prepare_dataset(
     manifest_path = out_root / "manifest.json"
     manifest_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Copy official 1945 transcript & kit files into Colab zip
+    # Pack kit files (and optional user-supplied transcript) into Colab zip
     proj_root = Path(__file__).resolve().parent.parent
-    official_txt = Path(__file__).resolve().parent / "official_speech_1945.txt"
     kit_files = [
         ("kit/server/__init__.py", proj_root / "server" / "__init__.py"),
         ("kit/server/dsp_polish.py", proj_root / "server" / "dsp_polish.py"),
         ("kit/server/gateway_core.py", proj_root / "server" / "gateway_core.py"),
         ("kit/colab/align_cks_transcript.py", proj_root / "colab" / "align_cks_transcript.py"),
         ("kit/colab/colab_realtime_gateway.py", proj_root / "colab" / "colab_realtime_gateway.py"),
+        ("kit/dataset_prep/prepare_cks_dataset.py", proj_root / "dataset_prep" / "prepare_cks_dataset.py"),
     ]
-    zip_path = out_root / "cks_slices_for_colab.zip"
+    zip_path = out_root / f"{slug}_slices_for_colab.zip"
     if make_zip:
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             for wav in sorted(slices_dir.glob("*.wav")):
@@ -362,8 +457,8 @@ def prepare_dataset(
             for ref in sorted(refs_dir.glob("*.wav")):
                 zf.write(ref, arcname=f"refs/{ref.name}")
             zf.write(manifest_path, arcname="manifest.json")
-            if official_txt.exists():
-                zf.write(official_txt, arcname="official_speech_1945.txt")
+            if resolved_transcript is not None:
+                zf.write(resolved_transcript, arcname="reference_transcript.txt")
             for arc, src_path in kit_files:
                 if src_path.exists():
                     zf.write(src_path, arcname=arc)
@@ -374,22 +469,55 @@ def prepare_dataset(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Slice and normalize clean single-speaker audio for GPT-SoVITS.")
+    parser = argparse.ArgumentParser(
+        description="Slice and normalize clean single-speaker audio (MP3/WAV/FLAC/M4A/MP4 or folder) for GPT-SoVITS."
+    )
     default_in = DEFAULT_MASTER_WAV if os.path.exists(DEFAULT_MASTER_WAV) else DEFAULT_MASTER_FLAC
-    parser.add_argument("--input", default=default_in, help="Path to clean master WAV/FLAC audio.")
+    parser.add_argument(
+        "--input",
+        default=default_in,
+        help="Path to clean single-speaker audio/video file (MP3/WAV/FLAC/M4A/MP4) or folder of clips.",
+    )
     parser.add_argument(
         "--out",
         default=str(Path(__file__).resolve().parent / "out"),
         help="Output directory for slices and zip.",
     )
+    parser.add_argument(
+        "--speaker",
+        default="custom_voice",
+        help="Short ASCII voice identifier for filenames and model name (default: custom_voice).",
+    )
+    parser.add_argument(
+        "--transcript",
+        default="",
+        help="Optional UTF-8 reference transcript .txt for phonetic fuzzy alignment (leave empty for pure SenseVoice ASR).",
+    )
+    parser.add_argument(
+        "--use-1945-demo-transcript",
+        action="store_true",
+        help="Include built-in dataset_prep/official_speech_1945.txt when reproducing the 1945 historical speech demo.",
+    )
     parser.add_argument("--sr", type=int, default=32000, help="Target sample rate (32000 for GPT-SoVITS).")
     parser.add_argument("--no-zip", action="store_true", help="Skip creating Colab zip.")
     args = parser.parse_args()
 
-    res = prepare_dataset(args.input, args.out, sr_out=args.sr, make_zip=not args.no_zip)
+    transcript = args.transcript.strip() or None
+    if not transcript and args.use_1945_demo_transcript:
+        transcript = str(Path(__file__).resolve().parent / "official_speech_1945.txt")
+
+    res = prepare_dataset(
+        args.input,
+        args.out,
+        sr_out=args.sr,
+        make_zip=not args.no_zip,
+        speaker=args.speaker,
+        transcript_path=transcript,
+    )
     print(
-        f"Prepared {res['num_slices']} slices | total={res['total_slice_duration_sec']}s | "
-        f"dur=[{res['min_dur_sec']}s, med={res['median_dur_sec']}s, max={res['max_dur_sec']}s]"
+        f"Prepared {res['num_slices']} slices ({res['speaker']}) | total={res['total_slice_duration_sec']}s | "
+        f"dur=[{res['min_dur_sec']}s, med={res['median_dur_sec']}s, max={res['max_dur_sec']}s] | "
+        f"transcript_aligned={res['has_transcript']}"
     )
     print("Top recommended refs:", [r["filename"] for r in res["recommended_refs"]])
     if "zip_path" in res:

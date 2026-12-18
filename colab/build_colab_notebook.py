@@ -1,24 +1,23 @@
 """
-build_colab_notebook.py — Bulletproof Google Colab Notebook Builder (v2)
-for Chiang Kai-shek GPT-SoVITS v2ProPlus Fine-Tuning & Real-Time Gateway.
+build_colab_notebook.py — Bulletproof Google Colab Notebook Builder (v3 · Universal MP3 Edition)
+for Real-Time AI Voice & Accent Cloning (SenseVoiceSmall + GPT-SoVITS v2ProPlus).
 
 Key guarantees (verified against upstream RVC-Boss/GPT-SoVITS imports):
-  - Explicit curated pure-wheel dependency list (zero broken C++/CMake builds:
-    no `--no-binary=opencc`, no Korean `python_mecab_ko`/`g2pk2`/`ko_pron`,
-    no Japanese `pyopenjtalk`, no Cantonese `ToJyutping`, no legacy 2018 `jieba_fast`,
-    no heavy `gradio<5` dependency conflicts, preserves Colab native CUDA torch+torchaudio)
-  - Pure-Python `opencc-python-reimplemented` (verified `OpenCC('s2tw')`)
-  - Clean `jieba_fast` -> `jieba` drop-in shim & minimal `gradio` shim for `tools/my_utils.py`
-  - `sitecustomize.py` provides Python 3.12 `distutils` shim & `torchaudio.load` torchcodec fallback
-  - Registers `cks_gptsovits.pth` in `site-packages` so every subprocess finds all GPT-SoVITS modules
-  - Runs an end-to-end subprocess smoke test in Cell 1 covering `clean_text("全国军民同胞们...", "zh", "v2")`,
-    `SynthesizerTrn`, `Text2SemanticLightningModule`, `TTS`, `funasr`, `torchaudio.load`, and CUDA!
+  - Zero local Python required: upload ANY single or multiple .mp3/.wav/.flac/.m4a/.mp4 files
+    (or a pre-sliced .zip bundle) directly in Colab Cell 2!
+  - Optional one-click Demucs BGM removal (`REMOVE_BGM=True`) for audio with background music
+  - Automatically pulls this repo's dataset slicer & real-time gateway kit into `/content/voice_kit`
+  - Decoupled from fixed historical transcripts: uses pure SenseVoice ASR by default, with optional
+    custom UTF-8 reference transcript fuzzy alignment
+  - Explicit curated pure-wheel dependency list (zero broken C++/CMake builds, preserves Colab CUDA torch)
+  - Pure-Python `opencc-python-reimplemented`, `jieba_fast` -> `jieba` shim, `gradio` minimal shim,
+    `sitecustomize.py` Python 3.12+ `distutils` & `torchaudio.load` torchcodec fallback
+  - Runs an end-to-end subprocess smoke test in Cell 1 before training
 """
 
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 
@@ -44,15 +43,23 @@ def code_cell(code: str) -> dict:
 def build_notebook() -> dict:
     cells = [
         md_cell(
-            """# 🎙️ 蒋介石「声纹 + 宁波/奉化官话口音」GPT-SoVITS v2ProPlus 全新加固版 (v2)
+            """# 🎙️ 上传一段 MP3，10 分钟免费炼出「任意人物」实时 AI 变声器 (v3)
 
-> **建议新开干净会话**：菜单 `代码执行程序 (Runtime)` → `更改运行时类型` → 选 **`L4 / A100 / T4 GPU`**，然后依次运行 Cell 1 → Cell 6（全程约 10 分钟）。
-> **v2 加固亮点**：不再盲装官方含韩/日/粤和强制源码编译的 `requirements.txt`，改用全预编译中文核心清单 + `opencc`/`jieba_fast`/`gradio`/`torchaudio` 零报错兼容层，并在 Cell 1 末尾实测跑通 `clean_text` + `SynthesizerTrn` + `Text2SemanticLightningModule` + `TTS` + `FunASR` + `torchaudio.load` 全部真实链路！"""
+> **SenseVoiceSmall (~110ms) + GPT-SoVITS v2ProPlus 全链路实时变声与口音克隆**
+>
+> ### 🚀 零本地环境，三步搞定：
+> 1. 顶部菜单 **`代码执行程序 (Runtime)` → `更改运行时类型`** → 硬件加速器选 **`L4 / T4 / A100 GPU`**。
+> 2. 依次运行 **Cell 1 → Cell 6**（全流程约 **8~10 分钟**）：
+>    - **Cell 2 支持直接上传单个或多个 `.mp3 / .wav / .m4a / .flac / .mp4`**（3~15 分钟单人声最佳），无需本地装 Python！如果音频带背景音乐，勾选 `REMOVE_BGM` 即可一键分离纯净人声。
+>    - 也完全兼容本地预先打包的 `*_slices_for_colab.zip`。
+> 3. **Cell 6** 会直接吐出 **Cloudflare 免费公网 HTTPS 链接 + 随机安全口令**，手机/网吧浏览器直接开口变声，或粘贴到 Windows 客户端接入 **微信 PC / 游戏开麦**！"""
         ),
         code_cell(
-            r"""# @title 1. 检查 GPU + 安装零编译冲突中文环境 + 下载底模 + 全链路真机自检（约 2~3 分钟）
+            r"""# @title 1. 检查 GPU + 安装零编译冲突中文环境 + 下载底模与工具包 + 真机自检（约 2~3 分钟）
 import os, sys, site, subprocess
 from pathlib import Path
+
+KIT_REPO_URL = "https://github.com/syjp933-1/cks-gptsovits-voice.git"  # @param {type:'string'}
 
 def run_cmd(cmd, shell=False, check=True, env=None, cwd=None):
     p = subprocess.run(cmd, shell=shell, env=env, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -75,10 +82,17 @@ for line in gpu_out.stdout.splitlines():
 print("🔧 [1/5] 安装 ffmpeg / aria2 / unzip ...")
 run_cmd("apt-get -qq update && apt-get -qq install -y ffmpeg sox libsox-dev aria2 unzip > /dev/null", shell=True)
 
-# 3) 克隆官方 GPT-SoVITS
+# 3) 克隆官方 GPT-SoVITS 与本项目实时变声工具包
 REPO = Path("/content/GPT-SoVITS")
 if not REPO.exists():
     run_cmd(["git", "clone", "--depth", "1", "https://github.com/RVC-Boss/GPT-SoVITS.git", str(REPO)])
+
+KIT_REPO = Path("/content/voice_kit")
+if not KIT_REPO.exists():
+    run_cmd(["git", "clone", "--depth", "1", KIT_REPO_URL, str(KIT_REPO)])
+else:
+    run_cmd(["git", "-C", str(KIT_REPO), "pull", "--ff-only"], check=False)
+
 os.chdir(str(REPO))
 
 # 4) 一次性安装精简、全预编译、无冲突的中文 GPT-SoVITS + FunASR + FastAPI 依赖
@@ -123,7 +137,7 @@ CORE_PKGS = [
     "requests",
     "ctranslate2>=4.0,<5",
 ]
-print("📦 [2/5] 安装全部中文训练与推理核心依赖（全预编译轮子，无韩/日/粤源码编译坑）...")
+print("📦 [2/5] 安装全部中文训练与推理核心依赖（全预编译轮子，无源码编译坑）...")
 run_cmd([sys.executable, "-m", "pip", "install", "--progress-bar", "off", "-q", "--upgrade", "pip", "setuptools", "wheel"])
 run_cmd([sys.executable, "-m", "pip", "install", "--progress-bar", "off", "--prefer-binary", "-q", *CORE_PKGS])
 run_cmd([sys.executable, "-m", "pip", "install", "--progress-bar", "off", "-q", "--no-deps", "faster-whisper"])
@@ -141,7 +155,7 @@ jf_dir.mkdir(exist_ok=True)
 (jf_dir / "__init__.py").write_text("from jieba import *\nimport jieba.posseg as posseg\n", encoding="utf-8")
 (jf_dir / "posseg.py").write_text("from jieba.posseg import *\n", encoding="utf-8")
 
-# tools/my_utils.py 顶层 import gradio as gr（仅 WebUI 告警用）；未装 gradio 时用极简垫片避免引入40个冲突包
+# tools/my_utils.py 顶层 import gradio as gr（仅 WebUI 告警用）；未装 gradio 时用极简垫片避免引入冲突包
 has_gradio = subprocess.run([sys.executable, "-c", "import gradio"], capture_output=True).returncode == 0
 if not has_gradio:
     (REPO / "gradio.py").write_text(
@@ -227,8 +241,8 @@ if not (Path(sys.prefix) / "nltk_data").exists():
 if not os.path.exists("/usr/local/bin/cloudflared"):
     run_cmd("wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared", shell=True)
 
-# 7) 独立子进程全链路真机自检（把 Cell 3/4/5/6 会调用的所有真实模块和函数一次性跑通！）
-print("🔍 [5/5] 执行全链路真机自检（1A文本/G2PW + 1B HuBERT/SV + 1C/SoVITS + GPT + TTS + FunASR + 音频加载）...")
+# 7) 独立子进程全链路真机自检
+print("🔍 [5/5] 执行全链路真机自检（文本/G2PW + HuBERT/SV + SoVITS + GPT + TTS + FunASR + 音频加载）...")
 env = os.environ.copy()
 env["PYTHONPATH"] = ":".join(pth_lines)
 smoke_code = r'''
@@ -249,7 +263,7 @@ from GPT_SoVITS.TTS_infer_pack.TTS import TTS, TTS_Config
 
 assert torch.cuda.is_available(), "CUDA 不可用"
 assert OpenCC("s2tw").convert("中国") == "中國", "OpenCC 异常"
-phones, word2ph, norm_text = clean_text("全国军民同胞们，今天我们胜利了！", "zh", "v2")
+phones, word2ph, norm_text = clean_text("大家好，今天我们来测试一下实时语音克隆！", "zh", "v2")
 assert len(phones) > 10, f"clean_text 输出异常: {phones}"
 
 tmp_wav = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
@@ -269,14 +283,28 @@ else:
     print("🎉 第 1 步 100% 就绪！如后面 Cell 3 报 numpy.dtype size changed，点一次【重新启动会话】后直接跑 Cell 3 即可。")"""
         ),
         code_cell(
-            r"""# @title 2. 上传训练素材包 cks_slices_for_colab.zip（推荐！仅 26.9 MB，含 79 条 32kHz 切片与 1945 校对底稿）
+            r"""# @title 2. 🎤 上传你的 MP3 / WAV / M4A / MP4 语音包（自动切句 + 可选去背景音乐，无需本地装任何软件！）
 from google.colab import files
-import os, json, shutil, zipfile
+import os, re, sys, json, shutil, zipfile, subprocess
 from pathlib import Path
 
-# 权重压缩包内含原声参考片段。如需额外复制到 Google Drive，请手动启用。
+# ====== 自定义你的角色参数 ======
+VOICE_NAME = "my_voice"  # @param {type:'string'}
+# 如果上传的 MP3/MP4 带背景音乐或配乐，勾选此项自动用 Demucs 提取纯净干声（多耗时约 1~2 分钟）
+REMOVE_BGM = False  # @param {type:'boolean'}
+# 可选：是否额外上传一份纯文本参考文稿 .txt 做拼音模糊纠偏（绝大多数普通话/方言直接留 False 用 SenseVoice 自动标注即可）
+UPLOAD_TRANSCRIPT = False  # @param {type:'boolean'}
+# 如需把训练好的 ~290MB 模型额外备份到 Google Drive，请手动勾选
 MOUNT_DRIVE = False  # @param {type:'boolean'}
-DRIVE_SAVE_DIR = "/content/drive/MyDrive/CKS_GPT_SoVITS"  # @param {type:'string'}
+DRIVE_SAVE_DIR = "/content/drive/MyDrive/GPT_SoVITS_LiveVoice"  # @param {type:'string'}
+
+KIT_REPO_URL = "https://github.com/syjp933-1/cks-gptsovits-voice.git"
+KIT_REPO = Path("/content/voice_kit")
+if not KIT_REPO.exists():
+    subprocess.run(["git", "clone", "--depth", "1", KIT_REPO_URL, str(KIT_REPO)], check=True)
+if str(KIT_REPO) not in sys.path:
+    sys.path.insert(0, str(KIT_REPO))
+
 if MOUNT_DRIVE:
     try:
         from google.colab import drive
@@ -287,55 +315,125 @@ if MOUNT_DRIVE:
         print("⚠️ 未挂载 Google Drive（不影响训练，结束后直接浏览器下载）:", e)
         MOUNT_DRIVE = False
 
-CKS_DATA_DIR = Path("/content/cks_data")
-if CKS_DATA_DIR.exists():
-    shutil.rmtree(CKS_DATA_DIR)
-CKS_DATA_DIR.mkdir(parents=True, exist_ok=True)
+safe_voice = re.sub(r"[^A-Za-z0-9_-]+", "_", VOICE_NAME.strip()).strip("_-")[:40] or "my_voice"
 
-print(">>> 请选择电脑里的 dataset_prep/out/cks_slices_for_colab.zip（26.9 MB）")
+DATA_DIR = Path("/content/cks_data")
+if DATA_DIR.exists():
+    shutil.rmtree(DATA_DIR)
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+RAW_DIR = Path("/content/raw_uploads")
+if RAW_DIR.exists():
+    shutil.rmtree(RAW_DIR)
+RAW_DIR.mkdir(parents=True, exist_ok=True)
+
+print(">>> 请选择电脑里的【任意单个或多个 MP3 / WAV / M4A / FLAC / MP4 音频】（建议 3~15 分钟单人声），或离线打包好的 .zip：")
 uploaded = files.upload()
-up_name = list(uploaded.keys())[0]
+assert uploaded, "❌ 未选择任何文件，请重新运行本单元上传！"
 
-if up_name.lower().endswith(".zip"):
-    with zipfile.ZipFile(up_name, "r") as zf:
-        zf.extractall(CKS_DATA_DIR)
-    n_wav = len(list((CKS_DATA_DIR / "slices").glob("*.wav")))
-    print(f"✅ 已解压数据包: {n_wav} 条 32kHz 语音切片")
+up_names = list(uploaded.keys())
+zip_files = [n for n in up_names if n.lower().endswith(".zip")]
+
+if len(up_names) == 1 and zip_files:
+    with zipfile.ZipFile(zip_files[0], "r") as zf:
+        zf.extractall(DATA_DIR)
+    os.remove(zip_files[0])
+    manifest_p = DATA_DIR / "manifest.json"
+    if manifest_p.exists():
+        m = json.loads(manifest_p.read_text(encoding="utf-8"))
+        if m.get("speaker") and VOICE_NAME.strip() == "my_voice":
+            safe_voice = re.sub(r"[^A-Za-z0-9_-]+", "_", str(m["speaker"])).strip("_-")[:40] or safe_voice
+    n_wav = len(list((DATA_DIR / "slices").glob("*.wav")))
+    print(f"✅ 已解压预切片数据包: {n_wav} 条 32kHz 语音切片 (角色名={safe_voice})")
 else:
-    import numpy as np, soundfile as sf, librosa
-    y, _ = librosa.load(up_name, sr=32000, mono=True)
-    intervals = librosa.effects.split(y, top_db=28, frame_length=1024, hop_length=256)
-    slices_dir, refs_dir = CKS_DATA_DIR / "slices", CKS_DATA_DIR / "refs"
-    slices_dir.mkdir(parents=True, exist_ok=True)
-    refs_dir.mkdir(parents=True, exist_ok=True)
-    groups, cur, cur_dur = [], [], 0.0
-    for s_idx, e_idx in intervals:
-        t0, t1 = s_idx / 32000.0, e_idx / 32000.0
-        d = t1 - t0
-        if not cur or (cur_dur + d <= 8.2 and (t0 - cur[-1][1]) <= 1.2):
-            cur.append((t0, t1)); cur_dur += d
-        else:
-            groups.append(cur); cur = [(t0, t1)]; cur_dur = d
-    if cur: groups.append(cur)
-    for idx, grp in enumerate(groups, 1):
-        wav = np.concatenate([y[int(a*32000):int(b*32000)] for a, b in grp])
-        if len(wav) / 32000.0 < 1.8: continue
-        wav = wav / (np.max(np.abs(wav)) + 1e-6) * 0.84
-        sf.write(str(slices_dir / f"cks_{idx:03d}.wav"), wav, 32000, subtype="PCM_16")
-    all_w = sorted(slices_dir.glob("*.wav"))
-    best = min(all_w, key=lambda p: abs(len(sf.read(str(p))[0])/32000.0 - 5.2))
-    shutil.copy(best, refs_dir / f"ref_01_{best.name}")
-    print(f"✅ 已自动切分为 {len(all_w)} 条训练切片")
+    # 移动上传的音频/视频文件到 RAW_DIR 并用 ffmpeg 统一解码为 32kHz 单声道 WAV
+    import numpy as np, soundfile as sf
+    decoded_parts = []
+    gap = np.zeros(int(0.8 * 32000), dtype=np.float32)
+    for idx, fname in enumerate(sorted(up_names)):
+        src_p = Path(fname)
+        dst_p = RAW_DIR / src_p.name
+        shutil.move(str(src_p), str(dst_p))
+        if dst_p.suffix.lower() == ".txt":
+            shutil.copy(dst_p, DATA_DIR / "reference_transcript.txt")
+            print(f"📄 检测到参考文稿: {dst_p.name}（将在第 3 步用于对齐纠偏）")
+            continue
+        wav_tmp = RAW_DIR / f"decoded_{idx:03d}.wav"
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(dst_p), "-ac", "1", "-ar", "32000", "-c:a", "pcm_s16le", str(wav_tmp)]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RuntimeError(f"❌ ffmpeg 解码 {dst_p.name} 失败: {proc.stderr}")
+        arr, _ = sf.read(str(wav_tmp), dtype="float32")
+        if arr.ndim > 1:
+            arr = np.mean(arr, axis=1).astype(np.float32)
+        if decoded_parts:
+            decoded_parts.append(gap)
+        decoded_parts.append(arr)
+        print(f"🎧 已解码音频: {dst_p.name} ({len(arr)/32000:.1f} 秒)")
 
-state = {"mount_drive": MOUNT_DRIVE, "drive_save_dir": DRIVE_SAVE_DIR}
-(CKS_DATA_DIR / "state.json").write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")"""
+    assert decoded_parts, "❌ 未检测到有效音频文件，请上传 MP3 / WAV / M4A / FLAC / MP4！"
+    merged = np.concatenate(decoded_parts)
+    master_wav = RAW_DIR / "master_32k.wav"
+    sf.write(str(master_wav), merged, 32000, subtype="PCM_16")
+    print(f"📊 原始音频总时长: {len(merged)/32000:.1f} 秒")
+
+    if REMOVE_BGM:
+        print("🧹 正在使用 Demucs (htdemucs) 分离纯净人声，去除背景音乐（约 1~2 分钟）...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "demucs"], check=True)
+        demucs_out = Path("/content/demucs_out")
+        if demucs_out.exists():
+            shutil.rmtree(demucs_out)
+        subprocess.run(
+            [sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", "htdemucs", "-o", str(demucs_out), str(master_wav)],
+            check=True,
+        )
+        vocals_cands = list(demucs_out.rglob("vocals.wav"))
+        assert vocals_cands, "❌ Demucs 未生成 vocals.wav，请检查日志。"
+        master_wav = vocals_cands[0]
+        print(f"✅ 已完成人声分离: {master_wav}")
+
+    from dataset_prep.prepare_cks_dataset import prepare_dataset
+    res = prepare_dataset(str(master_wav), str(DATA_DIR), sr_out=32000, make_zip=False, speaker=safe_voice)
+    print(
+        f"✅ 自动切片完成: 共 {res['num_slices']} 条 32kHz 切片 | 有效总时长 {res['total_slice_duration_sec']} 秒 | "
+        f"单条时长 [{res['min_dur_sec']}s ~ {res['max_dur_sec']}s]"
+    )
+    print("🌟 自动精选 Top-3 黄金参考音频:", [r["filename"] for r in res["recommended_refs"]])
+    if res["total_slice_duration_sec"] < 45.0:
+        print("⚠️ 提示：有效纯人声不足 45 秒，依然可以训练，但上传 3~10 分钟纯净人声的口音和音色还原度会大幅提升！")
+
+# 确保实时网关代码 kit 始终就绪（无论上传单个 MP3 还是 ZIP，第 6 步都能直接启动！）
+kit_dst = DATA_DIR / "kit"
+for sub in ("server", "colab"):
+    src_sub = KIT_REPO / sub
+    dst_sub = kit_dst / sub
+    if src_sub.exists() and not dst_sub.exists():
+        shutil.copytree(src_sub, dst_sub)
+
+if UPLOAD_TRANSCRIPT:
+    print(">>> 请上传可选的 UTF-8 参考文本底稿 (.txt)：")
+    up_txt = files.upload()
+    if up_txt:
+        tname = list(up_txt.keys())[0]
+        shutil.move(tname, str(DATA_DIR / "reference_transcript.txt"))
+        print(f"📄 已保存参考文稿: reference_transcript.txt")
+
+has_transcript = (DATA_DIR / "reference_transcript.txt").exists() or (DATA_DIR / "official_speech_1945.txt").exists()
+state = {
+    "voice_name": safe_voice,
+    "mount_drive": MOUNT_DRIVE,
+    "drive_save_dir": DRIVE_SAVE_DIR,
+    "has_transcript": has_transcript,
+}
+(DATA_DIR / "state.json").write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+print(f"🎉 第 2 步完成！当前角色标识: {safe_voice} | 参考底稿对齐: {'开启' if has_transcript else '关闭（使用纯 SenseVoice 自动标注）'}")"""
         ),
         code_cell(
-            r"""# @title 3. FunASR SenseVoiceSmall (HuggingFace 100MB/s 高速源) + 1945 历史文稿拼音模糊对齐校准（约 25 秒）
+            r"""# @title 3. FunASR SenseVoiceSmall 极速自动转写标注（约 20~30 秒）
 import os, sys, re, json, gc
 from pathlib import Path
 
-for p in ["/content/GPT-SoVITS", "/content/cks_data/kit"]:
+for p in ["/content/GPT-SoVITS", "/content/cks_data/kit", "/content/voice_kit"]:
     if os.path.exists(p) and p not in sys.path:
         sys.path.insert(0, p)
 try:
@@ -346,10 +444,13 @@ except Exception:
 import torch
 from funasr import AutoModel
 
-CKS_DATA_DIR = Path("/content/cks_data")
-KIT_DIR = CKS_DATA_DIR / "kit"
-slices = sorted((CKS_DATA_DIR / "slices").glob("*.wav"))
-assert len(slices) > 5, "❌ 未找到语音切片，请检查第 2 步是否上传成功！"
+DATA_DIR = Path("/content/cks_data")
+state_path = DATA_DIR / "state.json"
+state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+voice_name = state.get("voice_name", "my_voice")
+
+slices = sorted((DATA_DIR / "slices").glob("*.wav"))
+assert len(slices) >= 3, "❌ 有效语音切片过少（不足 3 条），请确认第 2 步上传了清晰单人声音频！"
 
 # Colab 位于海外机房，优先走 HuggingFace 源 (hub="hf") 避免 ModelScope 跨国限速
 asr_model = AutoModel(model="FunAudioLLM/SenseVoiceSmall", hub="hf", device="cuda:0", disable_update=True)
@@ -361,26 +462,39 @@ for wav_p in slices:
     txt = tag_re.sub("", res[0]["text"]).strip() if res else ""
     raw_pairs.append((str(wav_p), txt))
 
-list_path = CKS_DATA_DIR / "cks_train.list"
-official_txt = CKS_DATA_DIR / "official_speech_1945.txt"
+list_path = DATA_DIR / "train.list"
+transcript_file = DATA_DIR / "reference_transcript.txt"
+if not transcript_file.exists():
+    transcript_file = DATA_DIR / "official_speech_1945.txt"
 
-if official_txt.exists() and (KIT_DIR / "colab" / "align_cks_transcript.py").exists():
+align_available = False
+try:
     from colab.align_cks_transcript import align_asr_list_with_official, write_gptsovits_list
-    aligned = align_asr_list_with_official(raw_pairs, official_txt, speaker="蒋介石", lang="zh", min_similarity=0.56)
+    align_available = True
+except Exception:
+    align_available = False
+
+if transcript_file.exists() and align_available:
+    aligned = align_asr_list_with_official(raw_pairs, transcript_file, speaker=voice_name, lang="zh", min_similarity=0.56)
     stats = write_gptsovits_list(aligned, list_path)
-    print(f"📊 文本对齐统计: {stats}")
+    print(f"📊 参考底稿对齐统计: {stats}")
     print("\n--- 前 10 条校准预览 (ASR识别 -> 最终训练文本) ---")
     for item in aligned[:10]:
         tag = "✅对齐" if item.source == "official_aligned" else "🟡保留ASR"
         print(f"[{Path(item.wav_path).name}] {tag}(sim={item.similarity}) | {item.asr_text}  ==>  {item.final_text}")
 else:
-    lines = [f"{p}|蒋介石|zh|{t}" for p, t in raw_pairs if t]
+    lines = [f"{p}|{voice_name}|zh|{t}" for p, t in raw_pairs if t]
+    assert lines, "❌ ASR 未识别到有效文字，请确认音频清晰且包含语音。"
     list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"✅ 已生成 {len(lines)} 条原始 ASR 标注")
+    print(f"✅ SenseVoice 自动标注完成: 共 {len(lines)} 条训练语料 (角色={voice_name})")
+    print("\n--- 前 10 条自动标注预览 ---")
+    for line in lines[:10]:
+        parts = line.split("|")
+        print(f"[{Path(parts[0]).name}] {parts[3]}")
 
-ref_candidates = sorted((CKS_DATA_DIR / "refs").glob("*.wav"))
+ref_candidates = sorted((DATA_DIR / "refs").glob("*.wav"))
 REF_AUDIO_PATH = str(ref_candidates[0]) if ref_candidates else str(slices[len(slices)//2])
-ref_core = Path(REF_AUDIO_PATH).name.replace("ref_01_", "")
+ref_core = re.sub(r"^ref_\d+_", "", Path(REF_AUDIO_PATH).name)
 REF_PROMPT_TEXT = ""
 for line in list_path.read_text(encoding="utf-8").splitlines():
     parts = line.split("|")
@@ -390,12 +504,14 @@ for line in list_path.read_text(encoding="utf-8").splitlines():
 if not REF_PROMPT_TEXT:
     REF_PROMPT_TEXT = list_path.read_text(encoding="utf-8").splitlines()[0].split("|")[3]
 
-state_path = CKS_DATA_DIR / "state.json"
-state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-state.update({"ref_audio_path": REF_AUDIO_PATH, "ref_prompt_text": REF_PROMPT_TEXT})
+state.update({
+    "train_list_path": str(list_path),
+    "ref_audio_path": REF_AUDIO_PATH,
+    "ref_prompt_text": REF_PROMPT_TEXT,
+})
 state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
-print(f"\n🎯 精选参考音频: {REF_AUDIO_PATH}")
+print(f"\n🎯 精选黄金参考音频: {REF_AUDIO_PATH}")
 print(f"🎯 参考文本: {REF_PROMPT_TEXT}")
 
 del asr_model
@@ -410,9 +526,15 @@ REPO = "/content/GPT-SoVITS"
 os.chdir(REPO)
 
 VERSION = "v2ProPlus"  # @param ["v2ProPlus", "v2Pro", "v2"]
-EXP_NAME = "cks_1945"  # @param {type:'string'}
+# 保持 "auto" 将自动使用第 2 步填写的 VOICE_NAME
+EXP_NAME = "auto"      # @param {type:'string'}
 SOVITS_EPOCHS = 12     # @param {type:'integer'}
 GPT_EPOCHS = 15        # @param {type:'integer'}
+
+state_path = Path("/content/cks_data/state.json")
+state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+if not EXP_NAME.strip() or EXP_NAME.strip().lower() == "auto":
+    EXP_NAME = state.get("voice_name", "my_voice")
 
 vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
 if vram_gb >= 35:
@@ -423,11 +545,13 @@ elif vram_gb >= 14:
     S2_BATCH, S1_BATCH = 4, 4
 else:
     S2_BATCH, S1_BATCH = 2, 2
-print(f"⚙️ 自动显存配置 ({vram_gb:.1f}GB): SoVITS batch={S2_BATCH}, GPT batch={S1_BATCH}")
+print(f"⚙️ 自动显存配置 ({vram_gb:.1f}GB) | 角色={EXP_NAME} | SoVITS batch={S2_BATCH}, GPT batch={S1_BATCH}")
 
 OPT_DIR = f"{REPO}/logs/{EXP_NAME}"
 os.makedirs(OPT_DIR, exist_ok=True)
-INP_TEXT = "/content/cks_data/cks_train.list"
+INP_TEXT = state.get("train_list_path", "/content/cks_data/train.list")
+if not os.path.exists(INP_TEXT) and os.path.exists("/content/cks_data/cks_train.list"):
+    INP_TEXT = "/content/cks_data/cks_train.list"
 INP_WAV_DIR = "/content/cks_data/slices"
 BERT_DIR = f"{REPO}/GPT_SoVITS/pretrained_models/chinese-roberta-wwm-ext-large"
 HUBERT_DIR = f"{REPO}/GPT_SoVITS/pretrained_models/chinese-hubert-base"
@@ -530,7 +654,7 @@ s2_data["version"] = VERSION
 tmp_s2 = f"{REPO}/TEMP/tmp_s2.json"
 with open(tmp_s2, "w", encoding="utf-8") as f:
     json.dump(s2_data, f, ensure_ascii=False, indent=2)
-run_step(f"Stage 2 训练 SoVITS 声纹解码器 ({SOVITS_EPOCHS} epochs)", [sys.executable, "-s", "GPT_SoVITS/s2_train.py", "--config", tmp_s2])
+run_step(f"Stage 2 训练 SoVITS 声纹音色模型 ({SOVITS_EPOCHS} epochs)", [sys.executable, "-s", "GPT_SoVITS/s2_train.py", "--config", tmp_s2])
 
 # Stage 1: GPT
 with open(S1_CFG, "r", encoding="utf-8") as f:
@@ -548,7 +672,7 @@ s1_data["output_dir"] = f"{OPT_DIR}/logs_s1_{VERSION}"
 tmp_s1 = f"{REPO}/TEMP/tmp_s1.yaml"
 with open(tmp_s1, "w", encoding="utf-8") as f:
     yaml.safe_dump(s1_data, f, sort_keys=False)
-run_step(f"Stage 1 训练 GPT 奉化口音与语调模型 ({GPT_EPOCHS} epochs)", [sys.executable, "-s", "GPT_SoVITS/s1_train.py", "--config_file", tmp_s1])
+run_step(f"Stage 1 训练 GPT 口音与语调韵律模型 ({GPT_EPOCHS} epochs)", [sys.executable, "-s", "GPT_SoVITS/s1_train.py", "--config_file", tmp_s1])
 
 sovits_pths = sorted(glob.glob(f"{S2_SAVE_ROOT}/{EXP_NAME}*.pth"), key=os.path.getmtime)
 gpt_ckpts = sorted(glob.glob(f"{S1_SAVE_ROOT}/{EXP_NAME}*.ckpt"), key=os.path.getmtime)
@@ -556,26 +680,29 @@ assert sovits_pths and gpt_ckpts, "❌ 未找到训练产物权重，请检查�
 BEST_SOVITS = sovits_pths[-1]
 BEST_GPT = gpt_ckpts[-1]
 
-state_path = Path("/content/cks_data/state.json")
-state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
 state.update({"version": VERSION, "exp_name": EXP_NAME, "best_sovits": BEST_SOVITS, "best_gpt": BEST_GPT})
 state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
-print(f"\n🎉 训练全部完成！")
+print(f"\n🎉 专属声音模型 [{EXP_NAME}] 训练全部完成！")
 print(f"   SoVITS 权重: {BEST_SOVITS} ({os.path.getsize(BEST_SOVITS)/1024/1024:.1f} MB)")
 print(f"   GPT    权重: {BEST_GPT} ({os.path.getsize(BEST_GPT)/1024/1024:.1f} MB)")"""
         ),
         code_cell(
-            r"""# @title 5. 云端即刻试听克隆效果 + 打包下载微调权重 cks_finetuned_weights.zip
+            r"""# @title 5. 🔊 云端即刻试听你的专属克隆声线 + 打包下载模型权重 ZIP
 import os, sys, json, gc, zipfile, shutil, yaml
 from pathlib import Path
 from IPython.display import Audio, display
 from google.colab import files
 import soundfile as sf
 
+TEST_TEXT_1 = "大家好，这是我刚刚用十分钟训练出来的专属 AI 声音，听听看像不像本人？"  # @param {type:'string'}
+TEST_TEXT_2 = "兄弟们别慌，优势在我，这波团战听我指挥，直接集合推高地！"  # @param {type:'string'}
+TEST_TEXT_3 = "我现在是用标准普通话说话，但连口音、停顿和语调都已经完全变成目标声音了！"  # @param {type:'string'}
+AUTO_DOWNLOAD_WEIGHTS = True  # @param {type:'boolean'}
+
 REPO = "/content/GPT-SoVITS"
 os.chdir(REPO)
-for p in [REPO, f"{REPO}/GPT_SoVITS", f"{REPO}/GPT_SoVITS/BigVGAN", f"{REPO}/GPT_SoVITS/eres2net", f"{REPO}/tools", "/content/cks_data/kit"]:
+for p in [REPO, f"{REPO}/GPT_SoVITS", f"{REPO}/GPT_SoVITS/BigVGAN", f"{REPO}/GPT_SoVITS/eres2net", f"{REPO}/tools", "/content/cks_data/kit", "/content/voice_kit"]:
     if os.path.exists(p) and p not in sys.path:
         sys.path.insert(0, p)
 try:
@@ -594,7 +721,7 @@ REF_PROMPT_TEXT = state["ref_prompt_text"]
 
 from GPT_SoVITS.TTS_infer_pack.TTS import TTS, TTS_Config
 
-yaml_path = Path(REPO) / "GPT_SoVITS/configs/cks_tts_infer.yaml"
+yaml_path = Path(REPO) / "GPT_SoVITS/configs/custom_tts_infer.yaml"
 yaml_path.write_text(yaml.safe_dump({
     "custom": {
         "bert_base_path": f"{REPO}/GPT_SoVITS/pretrained_models/chinese-roberta-wwm-ext-large",
@@ -606,11 +733,7 @@ yaml_path.write_text(yaml.safe_dump({
 
 tts = TTS(TTS_Config(str(yaml_path)))
 
-test_sentences = [
-    "全国军民同胞们，今天晚上我们一定要拿下这一局！",
-    "娘希匹，优势在我，诸位将士切莫慌张，稳住阵线！",
-    "兄弟们，集合推高地，不胜不归！",
-]
+test_sentences = [s.strip() for s in (TEST_TEXT_1, TEST_TEXT_2, TEST_TEXT_3) if s.strip()]
 for idx, txt in enumerate(test_sentences, 1):
     gen = tts.run({
         "text": txt,
@@ -628,7 +751,7 @@ for idx, txt in enumerate(test_sentences, 1):
         "streaming_mode": False,
     })
     sr, wav = next(gen)
-    out_wav = f"/content/test_cks_{idx}.wav"
+    out_wav = f"/content/test_voice_{idx}.wav"
     sf.write(out_wav, wav, sr)
     print(f"🔊 试听 {idx}: {txt}")
     display(Audio(out_wav, rate=sr))
@@ -636,9 +759,9 @@ for idx, txt in enumerate(test_sentences, 1):
 del tts
 gc.collect(); torch.cuda.empty_cache()
 
-bundle_zip = "/content/cks_finetuned_weights.zip"
+bundle_zip = f"/content/{EXP_NAME}_finetuned_weights.zip"
 meta = {
-    "version": VERSION, "exp_name": EXP_NAME,
+    "version": VERSION, "exp_name": EXP_NAME, "voice_name": EXP_NAME,
     "gpt_filename": Path(BEST_GPT).name,
     "sovits_filename": Path(BEST_SOVITS).name,
     "ref_filename": Path(REF_AUDIO_PATH).name,
@@ -654,16 +777,17 @@ with zipfile.ZipFile(bundle_zip, "w", zipfile.ZIP_DEFLATED) as zf:
     zf.writestr("meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
 
 size_mb = os.path.getsize(bundle_zip) / (1024 * 1024)
-print(f"\n📦 微调权重包已生成: {bundle_zip} ({size_mb:.1f} MB)")
+print(f"\n📦 专属微调权重包已生成: {bundle_zip} ({size_mb:.1f} MB，后续可用于本地 RTX 显卡离线部署)")
 if state.get("mount_drive") and state.get("drive_save_dir"):
-    drive_dst = os.path.join(state["drive_save_dir"], "cks_finetuned_weights.zip")
+    drive_dst = os.path.join(state["drive_save_dir"], Path(bundle_zip).name)
     shutil.copy(bundle_zip, drive_dst)
     print(f"💾 已备份到 Google Drive: {drive_dst}")
 
-files.download(bundle_zip)"""
+if AUTO_DOWNLOAD_WEIGHTS:
+    files.download(bundle_zip)"""
         ),
         code_cell(
-            r"""# @title 6. 【云端实时服务】一键启动 ASR + GPT-SoVITS 实时网关 + 公网 HTTPS 隧道（本机 & 网吧直连！）
+            r"""# @title 6. 🌍【一键开麦】启动云端实时变声网关 + Cloudflare 免费公网 HTTPS 隧道（手机 / 网吧 / 微信 / 游戏直连！）
 import subprocess, sys, os, json, time
 from pathlib import Path
 
@@ -682,11 +806,15 @@ if ASR_BACKEND == "sensevoice":
     del _m
 
 state = json.loads(Path("/content/cks_data/state.json").read_text(encoding="utf-8"))
-gateway_script = "/content/cks_data/kit/colab/colab_realtime_gateway.py"
-assert os.path.exists(gateway_script), "❌ 未找到 colab_realtime_gateway.py，请确认第2步使用 cks_slices_for_colab.zip！"
+candidates = [
+    Path("/content/cks_data/kit/colab/colab_realtime_gateway.py"),
+    Path("/content/voice_kit/colab/colab_realtime_gateway.py"),
+]
+gateway_script = next((str(p) for p in candidates if p.exists()), "")
+assert gateway_script, "❌ 未找到 colab_realtime_gateway.py，请先运行 Cell 1 克隆工具包！"
 
 if "resolve_access_token" not in Path(gateway_script).read_text(encoding="utf-8"):
-    raise RuntimeError("上传包中的网关版本过旧。请使用当前仓库的切片脚本重新生成 ZIP，再运行第 2 步。")
+    raise RuntimeError("上传包中的网关版本过旧。请更新本仓库或直接通过 Cell 2 上传音频文件运行。")
 
 cmd = [
     sys.executable,
@@ -697,13 +825,14 @@ cmd = [
     "--sovits-weights", state["best_sovits"],
     "--ref-audio", state["ref_audio_path"],
     "--prompt-text", state["ref_prompt_text"],
+    "--voice-name", state.get("exp_name", "AI 定制声线"),
     "--version", state["version"],
     "--asr", ASR_BACKEND,
     "--port", "8765",
     "--api-port", "9880",
     "--tunnel",
 ]
-print("🚀 正在启动云端实时语音网关（约 20 秒加载模型并输出公网链接，运行期间请勿关闭页面）...")
+print("🚀 正在启动云端实时变声网关（约 20 秒输出公网 HTTPS 链接与随机口令，运行期间请勿关闭本页面）...")
 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
 for line in proc.stdout:
     print(line, end="", flush=True)"""

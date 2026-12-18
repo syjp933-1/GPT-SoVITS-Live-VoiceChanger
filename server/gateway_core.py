@@ -1,11 +1,12 @@
 """
-gateway_core.py — Unified Real-Time ASR + Fine-Tuned Chiang Kai-shek GPT-SoVITS Gateway.
-Runs identically on Google Colab GPU (exposed via Cloudflare Tunnel for Netbar/PC)
-and on local RTX 5060 GPU (for ultra-low latency home use + optional public tunnel).
+gateway_core.py — Unified Real-Time ASR + Fine-Tuned GPT-SoVITS Voice & Accent Gateway.
+Runs identically on Google Colab GPU (exposed via Cloudflare Tunnel for Mobile/Netbar/PC)
+and on local NVIDIA GPU (RTX 30/40/50 for ultra-low latency offline use + optional tunnel).
 """
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import os
@@ -96,6 +97,7 @@ class GatewayConfig:
     prompt_lang: str = "zh"
     text_lang: str = "zh"
     model_version: str = "v2ProPlus"
+    voice_name: str = "AI 定制声线"
     asr_backend: str = "sensevoice"  # "sensevoice" | "whisper" | "mock"
     tts_backend: str = "gptsovits"   # "gptsovits" | "mock"
     asr_device: str = "cuda:0"
@@ -105,7 +107,7 @@ class GatewayConfig:
     default_top_k: int = 12
     default_top_p: float = 0.9
     default_temperature: float = 0.85
-    default_vintage_mix: float = 0.15
+    default_vintage_mix: float = 0.0
     tts_sample_rate: int = 32000
 
 
@@ -388,7 +390,7 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>蒋介石实时语音转换控制台 · GPT-SoVITS</title>
+<title>__VOICE_NAME__ · 实时 AI 变声与口音克隆控制台 · GPT-SoVITS</title>
 <style>
   :root { --bg:#0d1117; --card:#161b22; --border:#2a313c; --text:#e6edf3; --muted:#8b949e; --accent:#2ea043; --blue:#388bfd; --warn:#d29922; --danger:#f85149; }
   * { box-sizing: border-box; }
@@ -417,10 +419,10 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
 <div class="wrap">
   <div class="card">
     <h1>
-      <span>🎙️ 蒋介石实时语音合成工作台（方案 A · ASR + 微调 GPT-SoVITS）</span>
+      <span>🎙️ __VOICE_NAME__ · 实时 AI 变声工作台（SenseVoice + GPT-SoVITS）</span>
       <span class="badge" id="statusBadge">请填写口令并刷新连接</span>
     </h1>
-    <div class="small">网吧/手机免安装直连版：说出标准普通话，停顿约 1 秒后自动识别并由微调后「蒋公声纹 + 宁波奉化官话韵律」播报。</div>
+    <div class="small">手机 / 电脑 / 网吧浏览器免安装直连：说标准普通话，停顿约 1 秒后自动克隆目标「音色 + 口音 + 语调」实时播报。</div>
     <div class="row" style="margin-top:10px;">
       <label class="small">访问令牌</label>
       <input id="tokenInput" type="password" placeholder="填入启动时显示的口令" style="width:170px;" />
@@ -445,27 +447,27 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
         <input id="speedSlider" type="range" min="0.75" max="1.30" step="0.05" value="1.00" style="width:100%;" oninput="document.getElementById('speedVal').textContent=Number(this.value).toFixed(2)">
       </div>
       <div>
-        <label class="small">1945广播胶片感混响: <b id="mixVal">15</b>%</label>
-        <input id="mixSlider" type="range" min="0" max="80" step="5" value="15" style="width:100%;" oninput="document.getElementById('mixVal').textContent=this.value">
+        <label class="small">复古电台滤镜 (0%=纯净原声): <b id="mixVal">0</b>%</label>
+        <input id="mixSlider" type="range" min="0" max="80" step="5" value="0" style="width:100%;" oninput="document.getElementById('mixVal').textContent=this.value">
       </div>
     </div>
     <div class="row" style="margin-top:12px;">
       <audio id="player" controls style="flex:1; height:36px;"></audio>
-      <a id="dlLink" href="#" download="chiang_voice.wav" style="display:none;"><button>📥 下载 WAV (可发微信)</button></a>
+      <a id="dlLink" href="#" download="ai_voice.wav" style="display:none;"><button>📥 下载 WAV (可发微信)</button></a>
     </div>
   </div>
 
   <div class="card">
-    <div class="small" style="margin-bottom:8px;">⚡ 整活快捷台词（点击即刻用蒋公声音播报）：</div>
+    <div class="small" style="margin-bottom:8px;">⚡ 快捷语音播报（点击即刻用当前克隆声线播报）：</div>
     <div class="quotes">
-      <button onclick="sendText('全国军民同胞们，今天晚上我们一定要拿下这一局！')">拿下这一局</button>
-      <button onclick="sendText('娘希匹，你们这帮人到底会不会打配合啊！')">战局斥责</button>
-      <button onclick="sendText('优势在我，诸位将士切莫慌张，稳住阵线！')">优势在我</button>
-      <button onclick="sendText('兄弟们，集合推高地，不胜不归！')">集合推高地</button>
-      <button onclick="sendText('今天我们胜利了，感谢各位并肩作战的盟友！')">胜利宣言</button>
+      <button onclick="sendText('兄弟们别慌，优势在我，这波稳住阵线一定能赢！')">优势在我</button>
+      <button onclick="sendText('全体集合推高地，不胜不归，冲就完事了！')">集合推高地</button>
+      <button onclick="sendText('哈哈哈笑死我了，你们这波配合也太秀了吧！')">配合太秀</button>
+      <button onclick="sendText('听听看，我现在是用十分钟训练出来的 AI 实时变声在跟你说话！')">AI 变声展示</button>
+      <button onclick="sendText('收到收到，马上到位，等我三秒钟！')">收到马上到</button>
     </div>
     <div class="row" style="margin-top:10px;">
-      <input id="customText" type="text" placeholder="输入任意标准普通话文字，回车直接用蒋介石口音播报..." style="flex:1;" onkeydown="if(event.key==='Enter')sendText(this.value)" />
+      <input id="customText" type="text" placeholder="输入任意标准普通话文字，回车直接用当前克隆音色与口音播报..." style="flex:1;" onkeydown="if(event.key==='Enter')sendText(this.value)" />
       <button class="primary" onclick="sendText(document.getElementById('customText').value)">🔊 合成播报</button>
     </div>
   </div>
@@ -513,7 +515,7 @@ function playWavBlob(blob, label) {
   p.play().catch(()=>{});
   const dl = document.getElementById('dlLink');
   dl.href = url;
-  dl.download = `cks_${Date.now()}.wav`;
+  dl.download = `ai_voice_${Date.now()}.wav`;
   dl.style.display = 'inline-block';
   addLog(label);
 }
@@ -674,12 +676,13 @@ function stopPtt() {
 
 
 def create_gateway_app(cfg: GatewayConfig) -> FastAPI:
-    app = FastAPI(title="CKS GPT-SoVITS Voice Gateway", version="1.0.0")
+    app = FastAPI(title="GPT-SoVITS Live Voice Changer Gateway", version="2.0.0")
     if not cfg.auth_token.strip():
         raise ValueError("An access token is required")
 
     asr = ASREngine(cfg)
     tts = GPTSoVITSProxy(cfg)
+    rendered_html = WEB_CONSOLE_HTML.replace("__VOICE_NAME__", html.escape(cfg.voice_name or "AI 定制声线"))
 
     def verify_auth(request: Request, x_auth_token: Optional[str] = None) -> None:
         auth_header = request.headers.get("authorization", "")
@@ -690,7 +693,7 @@ def create_gateway_app(cfg: GatewayConfig) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def index():
-        return HTMLResponse(WEB_CONSOLE_HTML)
+        return HTMLResponse(rendered_html)
 
     @app.get("/health")
     async def health(
@@ -708,6 +711,7 @@ def create_gateway_app(cfg: GatewayConfig) -> FastAPI:
             pass
         return {
             "ok": True,
+            "voice_name": cfg.voice_name,
             "gpu": gpu_name,
             "asr_backend": asr.backend,
             "tts_backend": cfg.tts_backend,

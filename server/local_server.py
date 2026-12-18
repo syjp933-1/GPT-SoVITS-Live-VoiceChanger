@@ -53,12 +53,12 @@ def unpack_weights_zip(zip_path: Path, weights_dir: Path) -> dict:
     return json.loads(meta_path.read_text(encoding="utf-8"))
 
 
-def discover_weights(weights_dir: Path) -> tuple[str, str, str, str, str]:
+def discover_weights(weights_dir: Path) -> tuple[str, str, str, str, str, str]:
     meta_path = weights_dir / "meta.json"
     if not meta_path.exists():
         raise FileNotFoundError(
             f"未找到微调权重描述文件 {meta_path}。\n"
-            f"请先在 Colab 运行微调并下载 cks_finetuned_weights.zip，传入 --weights-zip 解压！"
+            f"请先在 Colab 运行微调并下载 *_finetuned_weights.zip，传入 --weights-zip 解压！"
         )
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     gpt = weights_dir / "weights" / meta["gpt_filename"]
@@ -67,12 +67,14 @@ def discover_weights(weights_dir: Path) -> tuple[str, str, str, str, str]:
     for p in (gpt, sovits, ref):
         if not p.exists():
             raise FileNotFoundError(f"缺少权重或参考文件: {p}")
+    voice_name = str(meta.get("voice_name") or meta.get("exp_name") or "AI 定制声线")
     return (
         str(gpt),
         str(sovits),
         str(ref),
         meta["prompt_text"],
         meta.get("version", "v2ProPlus"),
+        voice_name,
     )
 
 
@@ -119,7 +121,7 @@ def main() -> None:
         unpack_weights_zip(zp, weights_dir)
         print(f"[LocalServer] 已解压权重包至: {weights_dir}")
 
-    gpt_ckpt, sovits_pth, ref_wav, prompt_text, version = discover_weights(weights_dir)
+    gpt_ckpt, sovits_pth, ref_wav, prompt_text, version, voice_name = discover_weights(weights_dir)
     gsv_dir = runtime_root / "GPT-SoVITS"
     venv_py = runtime_root / "venv" / "Scripts" / "python.exe"
     py_exec = str(venv_py) if venv_py.exists() else sys.executable
@@ -135,6 +137,7 @@ def main() -> None:
             ref_audio_path=ref_wav,
             prompt_text=prompt_text,
             model_version=version,
+            voice_name=voice_name,
             asr_backend=args.asr,
             tts_backend="gptsovits",
             auth_token=access_token,

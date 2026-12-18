@@ -1,13 +1,13 @@
 """
-cks_voice_client.py — Lightweight Windows Real-Time Voice Client for
-Chiang Kai-shek ASR + GPT-SoVITS Voice Conversion.
+cks_voice_client.py — Lightweight Windows Real-Time AI Voice & Accent Changer Client
+(SenseVoice ASR + Fine-Tuned GPT-SoVITS v2ProPlus).
 
 Features:
   - Connects to Google Colab Public Tunnel URL OR Local NVIDIA GPU Server
   - Auto-VAD (1s pause trigger) + Global F8 Push-to-Talk (works inside games!)
   - Real-time HTTP chunked streaming to BOTH Monitor Headphones & VB-Cable Virtual Mic
   - Zero Bluetooth HFP degradation (locks mic to built-in/USB mic, output to A2DP stereo)
-  - Classic quotes & instant text-to-Chiang-voice soundboard
+  - Quick voice soundboard & instant text-to-cloned-voice播报
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ class ClientEngine:
         self.server_url: str = "http://127.0.0.1:8765"
         self.auth_token: str = ""
         self.speed_factor: float = 1.0
-        self.vintage_mix: float = 0.15
+        self.vintage_mix: float = 0.0
         self.f8_hotkey_enabled: bool = True
 
         self.in_device: Optional[AudioDeviceEntry] = None
@@ -394,7 +394,7 @@ class ClientEngine:
 class CKSVoiceStudioApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("🎙️ 蒋介石实时语音转换客户端 · ASR + GPT-SoVITS")
+        self.root.title("🎙️ 实时 AI 变声与口音克隆客户端 · SenseVoice + GPT-SoVITS")
         self.root.geometry("920x740")
         self.root.configure(bg="#0e1117")
 
@@ -443,7 +443,7 @@ class CKSVoiceStudioApp:
     def _build_ui(self) -> None:
         top = tk.Frame(self.root, bg="#0e1117", padx=12, pady=8)
         top.pack(fill="x")
-        ttk.Label(top, text="🎙️ 蒋介石「声纹 + 宁波奉化官话」准实时变声器（ASR + 微调 GPT-SoVITS）", style="Title.TLabel").pack(side="left")
+        ttk.Label(top, text="🎙️ 实时 AI 变声器 · 音色与口音全克隆（SenseVoice + GPT-SoVITS）", style="Title.TLabel").pack(side="left")
         self.status_lbl = tk.Label(top, text="● 未启动音频", bg="#0e1117", fg="#8b949e", font=("Microsoft YaHei UI", 10, "bold"))
         self.status_lbl.pack(side="right")
 
@@ -517,8 +517,8 @@ class CKSVoiceStudioApp:
         self.speed_var = tk.DoubleVar(value=1.0)
         tk.Scale(r3b, from_=0.75, to=1.30, resolution=0.05, orient="horizontal", variable=self.speed_var, command=lambda v: setattr(self.engine, "speed_factor", float(v)), bg="#161b22", fg="#e6edf3", highlightthickness=0, length=100).pack(side="left")
 
-        tk.Label(r3b, text="1945老广播感:", bg="#161b22", fg="#8b949e").pack(side="left", padx=(10, 2))
-        self.mix_var = tk.DoubleVar(value=0.15)
+        tk.Label(r3b, text="复古电台滤镜:", bg="#161b22", fg="#8b949e").pack(side="left", padx=(10, 2))
+        self.mix_var = tk.DoubleVar(value=0.0)
         tk.Scale(r3b, from_=0.0, to=0.8, resolution=0.05, orient="horizontal", variable=self.mix_var, command=lambda v: setattr(self.engine, "vintage_mix", float(v)), bg="#161b22", fg="#e6edf3", highlightthickness=0, length=100).pack(side="left")
 
         r3c = tk.Frame(c3, bg="#161b22")
@@ -535,11 +535,11 @@ class CKSVoiceStudioApp:
         q_row = tk.Frame(c4, bg="#161b22")
         q_row.pack(fill="x", pady=2)
         quotes = [
-            ("拿下这一局", "全国军民同胞们，今天晚上我们一定要拿下这一局！"),
-            ("娘希匹配合", "娘希匹，你们这帮人到底会不会打配合啊！"),
-            ("优势在我", "优势在我，诸位将士切莫慌张，稳住阵线！"),
-            ("集合推高地", "兄弟们，集合推高地，不胜不归！"),
-            ("今天胜利了", "今天我们胜利了，感谢各位并肩作战的盟友！"),
+            ("优势在我", "兄弟们别慌，优势在我，这波稳住阵线一定能赢！"),
+            ("集合推高地", "全体集合推高地，不胜不归，冲就完事了！"),
+            ("配合太秀", "哈哈哈笑死我了，你们这波配合也太秀了吧！"),
+            ("AI 变声演示", "听听看，我现在是用十分钟训练出来的 AI 实时变声在跟你说话！"),
+            ("收到马上到", "收到收到，马上到位，等我三秒钟！"),
         ]
         for label, sentence in quotes:
             tk.Button(q_row, text=label, bg="#21262d", fg="#e6edf3", command=lambda s=sentence: self._trigger_text(s)).pack(side="left", padx=3)
@@ -648,7 +648,7 @@ class CKSVoiceStudioApp:
                 self.vmic_combo.current(self.out_devs.index(vmic_dev) + 1)
 
             if in_dev is not None and "cable output" in in_dev.raw_name.lower():
-                messagebox.showwarning("麦克风选错啦", "收音麦克风不能选 CABLE Output（那是虚拟回环，录不到你说话）！\n请把第一行改成「麦克风阵列 (Realtek(R) Audio)」。")
+                messagebox.showwarning("麦克风选错啦", "收音麦克风不能选 CABLE Output（那是虚拟回环，录不到你说话）！\n请把第一行改成你的物理麦克风（如笔记本自带麦克风阵列或 USB 麦克风）。")
                 return
             try:
                 self.engine.start_audio(
@@ -727,7 +727,7 @@ class CKSVoiceStudioApp:
         if not self.engine._last_wav_bytes:
             messagebox.showinfo("提示", "暂无已生成的语音可保存。")
             return
-        path = filedialog.asksaveasfilename(defaultextension=".wav", filetypes=[("WAV Audio", "*.wav")], initialfile="chiang_voice.wav")
+        path = filedialog.asksaveasfilename(defaultextension=".wav", filetypes=[("WAV Audio", "*.wav")], initialfile="ai_voice.wav")
         if path:
             Path(path).write_bytes(self.engine._last_wav_bytes)
             self._log(f"已导出 WAV: {path}")
@@ -758,7 +758,7 @@ class CKSVoiceStudioApp:
                 self.url_var.set(clean_server_url(d.get("server_url", "")) or self.url_var.get())
                 self.pause_var.set(float(d.get("pause_sec", 1.0)))
                 self.speed_var.set(float(d.get("speed_factor", 1.0)))
-                self.mix_var.set(float(d.get("vintage_mix", 0.15)))
+                self.mix_var.set(float(d.get("vintage_mix", 0.0)))
             except Exception:
                 pass
 
