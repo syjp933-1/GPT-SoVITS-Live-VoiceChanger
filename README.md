@@ -268,7 +268,6 @@ python server/local_server.py --mock --runtime-root runtime
 
 ## 🙏 致谢与上游开源项目
 
-- [RVC-Boss/GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) — 核心少样本语音克隆与 `v2ProPlus` 流式 TTS 架构
 - [FunAudioLLM/SenseVoice](https://github.com/FunAudioLLM/SenseVoice) & [modelscope/FunASR](https://github.com/modelscope/FunASR) — 超低延迟语音识别
 - [facebookresearch/demucs](https://github.com/facebookresearch/demucs) — 可选高精度人声/背景音乐分离
 - [Cloudflare Tunnel (`cloudflared`)](https://github.com/cloudflare/cloudflared) & [VB-Audio Virtual Cable](https://vb-audio.com/Cable/)
